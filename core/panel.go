@@ -14,6 +14,15 @@ type Panel struct {
 	MaxTickets int
 
 	DMTranscript bool
+
+	// Thread opens this panel's tickets as private threads in a parent text
+	// channel instead of as channels in a category. The parent is the server
+	// config entry keyed by the panel's ID (there's no fallback to "default",
+	// which is a category). Threads have no permission overwrites: who's in a
+	// ticket is who's a member of its thread, plus anyone with Manage Threads
+	// on the parent. Everyone who may open one needs View Channel and Send
+	// Messages in Threads on the parent.
+	Thread bool
 }
 
 type PanelRegistry struct {

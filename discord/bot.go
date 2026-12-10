@@ -45,15 +45,17 @@ type Bot struct {
 	systemEmojis map[string]string
 	emojiMu      sync.RWMutex
 
-	buttons              *ButtonRouter
-	modals               *ModalRouter
-	auditLog             AuditLogFunc
-	cache                *Cache
-	extraCommands        []discord.ApplicationCommandCreate
-	commandsMu           sync.RWMutex
-	guilds               map[snowflake.ID]struct{}
-	started              bool
-	closing              sync.WaitGroup
+	buttons       *ButtonRouter
+	modals        *ModalRouter
+	auditLog      AuditLogFunc
+	cache         *Cache
+	extraCommands []discord.ApplicationCommandCreate
+	commandsMu    sync.RWMutex
+	guilds        map[snowflake.ID]struct{}
+	started       bool
+	closing       sync.WaitGroup
+	// Ticket channel ID -> whether it's a thread (see IsThread).
+	threads              sync.Map
 	onTicketDiscarded    func(ctx context.Context, ticketID core.TicketID, actorID string)
 	shutdownTimeout      time.Duration
 	panelModals          map[string]func(snowflake.ID) discord.ModalCreate

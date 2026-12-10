@@ -79,6 +79,9 @@ func (b *Bot) categoryForPanel(ctx context.Context, panelID string) (snowflake.I
 
 func (b *Bot) openChannel(ctx context.Context, guildID snowflake.ID, panelID string, ticket *core.Ticket, _ snowflake.ID) (snowflake.ID, error) {
 	name := fmt.Sprintf("ticket-%d", ticket.ID)
+	if p, ok := b.svc.Panel(panelID); ok && p.Thread {
+		return b.openThread(ctx, panelID, name, ticket)
+	}
 
 	categoryID, err := b.resolveCategory(ctx, guildID, panelID)
 	if err != nil {
@@ -101,11 +104,60 @@ func (b *Bot) openChannel(ctx context.Context, guildID snowflake.ID, panelID str
 	return channelID, nil
 }
 
+// threadAutoArchive is how long a ticket thread sits idle before Discord
+// archives it. Any message (the bot's included) brings it back.
+const threadAutoArchive = discord.AutoArchiveDuration1w
+
+// openThread opens a ticket as a private thread in the panel's parent
+// channel. Only the bot is in it to begin with; members are added with
+// AddUserToChannel.
+func (b *Bot) openThread(ctx context.Context, panelID, name string, ticket *core.Ticket) (snowflake.ID, error) {
+	raw, err := b.channelStore.GetServerConfig(ctx, panelID)
+	if err != nil {
+		return 0, fmt.Errorf("no parent channel configured for thread panel %q: %w", panelID, err)
+	}
+	parentID, err := snowflake.Parse(raw)
+	if err != nil {
+		return 0, fmt.Errorf("invalid parent channel for thread panel %q: %w", panelID, err)
+	}
+	invitable := false // members can't pull others in; staff use /add-user
+	th, err := b.client.Rest.CreateThread(parentID, discord.GuildPrivateThreadCreate{
+		Name:                name,
+		AutoArchiveDuration: threadAutoArchive,
+		Invitable:           &invitable,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("create thread: %w", err)
+	}
+	b.threads.Store(th.ID(), true)
+	// The parent goes where a channel ticket stores its category, so the
+	// ticket's place is still on record.
+	if err := b.channelStore.SetChannelTicket(ctx, th.ID().String(), int64(ticket.ID), parentID.String()); err != nil {
+		return th.ID(), fmt.Errorf("store thread mapping: %w", err)
+	}
+	return th.ID(), nil
+}
+
+// IsThread reports whether a ticket lives in a thread rather than a channel.
+func (b *Bot) IsThread(channelID snowflake.ID) (bool, error) {
+	if v, ok := b.threads.Load(channelID); ok {
+		return v.(bool), nil
+	}
+	ch, err := b.client.Rest.GetChannel(channelID)
+	if err != nil {
+		return false, err
+	}
+	_, thread := ch.(discord.GuildThread)
+	b.threads.Store(channelID, thread)
+	return thread, nil
+}
+
 func (b *Bot) removeChannel(ctx context.Context, channelID snowflake.ID) {
 	_ = b.channelStore.DeleteChannel(ctx, channelID.String())
 	if err := b.client.Rest.DeleteChannel(channelID); err != nil {
 		slog.Error("failed to delete ticket channel", "channel", channelID, "err", err)
 	}
+	b.threads.Delete(channelID)
 }
 
 func (b *Bot) archiveAndClose(channelID snowflake.ID, ticket *core.Ticket, panelName string) {
@@ -253,7 +305,16 @@ h1{font-size:20px;color:#fff;margin-bottom:4px}
 	return []byte(sb.String())
 }
 
+// addUserToChannel lets a user into a ticket: a permission overwrite on a
+// channel, membership of a thread.
 func (b *Bot) addUserToChannel(channelID, userID snowflake.ID) error {
+	thread, err := b.IsThread(channelID)
+	if err != nil {
+		return err
+	}
+	if thread {
+		return b.client.Rest.AddThreadMember(channelID, userID)
+	}
 	allow := discord.PermissionViewChannel | discord.PermissionSendMessages | discord.PermissionReadMessageHistory
 	return b.client.Rest.UpdatePermissionOverwrite(channelID, userID, discord.MemberPermissionOverwriteUpdate{
 		Allow: &allow,
@@ -265,6 +326,13 @@ func (b *Bot) AddUserToChannel(channelID, userID snowflake.ID) error {
 }
 
 func (b *Bot) removeUserFromChannel(channelID, userID snowflake.ID) error {
+	thread, err := b.IsThread(channelID)
+	if err != nil {
+		return err
+	}
+	if thread {
+		return b.client.Rest.RemoveThreadMember(channelID, userID)
+	}
 	return b.client.Rest.DeletePermissionOverwrite(channelID, userID)
 }
 
