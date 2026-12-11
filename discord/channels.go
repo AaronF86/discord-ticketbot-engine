@@ -77,8 +77,10 @@ func (b *Bot) categoryForPanel(ctx context.Context, panelID string) (snowflake.I
 	return 0, fmt.Errorf("no category configured for panel %q (tried %v)", panelID, keys)
 }
 
-func (b *Bot) openChannel(ctx context.Context, guildID snowflake.ID, panelID string, ticket *core.Ticket, _ snowflake.ID) (snowflake.ID, error) {
-	name := fmt.Sprintf("ticket-%d", ticket.ID)
+func (b *Bot) openChannel(ctx context.Context, guildID snowflake.ID, panelID string, ticket *core.Ticket, name string) (snowflake.ID, error) {
+	if name == "" {
+		name = fmt.Sprintf("ticket-%d", ticket.ID)
+	}
 	if p, ok := b.svc.Panel(panelID); ok && p.Thread {
 		return b.openThread(ctx, panelID, name, ticket)
 	}
@@ -154,10 +156,40 @@ func (b *Bot) IsThread(channelID snowflake.ID) (bool, error) {
 
 func (b *Bot) removeChannel(ctx context.Context, channelID snowflake.ID) {
 	_ = b.channelStore.DeleteChannel(ctx, channelID.String())
+	if b.keepThread(channelID) {
+		b.threads.Delete(channelID)
+		return
+	}
 	if err := b.client.Rest.DeleteChannel(channelID); err != nil {
 		slog.Error("failed to delete ticket channel", "channel", channelID, "err", err)
 	}
 	b.threads.Delete(channelID)
+}
+
+// keepThread archives and locks a closed thread ticket, renaming it with
+// ClosedThreadName, so it stays as a record. It reports false for a
+// channel, or a thread it couldn't keep, which is then deleted.
+func (b *Bot) keepThread(channelID snowflake.ID) bool {
+	ch, err := b.client.Rest.GetChannel(channelID)
+	if err != nil {
+		return false
+	}
+	th, ok := ch.(discord.GuildThread)
+	if !ok {
+		return false
+	}
+	yes := true
+	update := discord.GuildThreadUpdate{Archived: &yes, Locked: &yes}
+	if b.closedThreadName != nil {
+		if name := b.closedThreadName(th.Name()); name != "" && name != th.Name() {
+			update.Name = &name
+		}
+	}
+	if _, err := b.client.Rest.UpdateChannel(channelID, update); err != nil {
+		slog.Error("failed to archive ticket thread; deleting it", "channel", channelID, "err", err)
+		return false
+	}
+	return true
 }
 
 func (b *Bot) archiveAndClose(channelID snowflake.ID, ticket *core.Ticket, panelName string) {

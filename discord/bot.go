@@ -57,6 +57,7 @@ type Bot struct {
 	// Ticket channel ID -> whether it's a thread (see IsThread).
 	threads              sync.Map
 	onTicketDiscarded    func(ctx context.Context, ticketID core.TicketID, actorID string)
+	closedThreadName     func(name string) string
 	shutdownTimeout      time.Duration
 	panelModals          map[string]func(snowflake.ID) discord.ModalCreate
 	panelInterceptors    map[string]func(context.Context, *events.ComponentInteractionCreate) error
@@ -95,6 +96,11 @@ type Options struct {
 
 	OnTicketCreated   func(ctx context.Context, ticketID core.TicketID, actorID string) error
 	OnTicketDiscarded func(ctx context.Context, ticketID core.TicketID, actorID string)
+
+	// ClosedThreadName renames a thread ticket as it closes, given its
+	// current name. Closed thread tickets are kept, archived and locked,
+	// rather than deleted. Nil keeps the name.
+	ClosedThreadName func(name string) string
 
 	ShutdownTimeout time.Duration
 }
@@ -160,6 +166,7 @@ func New(ctx context.Context, opts *Options) (*Bot, error) {
 		buildButton:          opts.ButtonBuilder,
 		OnTicketCreated:      opts.OnTicketCreated,
 		onTicketDiscarded:    opts.OnTicketDiscarded,
+		closedThreadName:     opts.ClosedThreadName,
 		shutdownTimeout:      opts.ShutdownTimeout,
 	}
 	if opts.Messages != nil {
@@ -319,9 +326,22 @@ type CreateTicketResult struct {
 	ChannelID snowflake.ID
 }
 
-func (b *Bot) CreateTicket(ctx context.Context, guildID snowflake.ID, panelID, actorID string) (CreateTicketResult, error) {
-	actorSnow, err := snowflake.Parse(actorID)
-	if err != nil {
+// CreateOption changes how CreateTicket opens a ticket.
+type CreateOption func(*createOptions)
+
+type createOptions struct{ name string }
+
+// WithName names the ticket's channel or thread, in place of ticket-<id>.
+func WithName(name string) CreateOption {
+	return func(o *createOptions) { o.name = name }
+}
+
+func (b *Bot) CreateTicket(ctx context.Context, guildID snowflake.ID, panelID, actorID string, opts ...CreateOption) (CreateTicketResult, error) {
+	var co createOptions
+	for _, o := range opts {
+		o(&co)
+	}
+	if _, err := snowflake.Parse(actorID); err != nil {
 		return CreateTicketResult{}, fmt.Errorf("invalid actor ID: %w", err)
 	}
 	var (
@@ -335,7 +355,7 @@ func (b *Bot) CreateTicket(ctx context.Context, guildID snowflake.ID, panelID, a
 			}
 			registered = t.ID
 		}
-		id, err := b.openChannel(ctx, guildID, panelID, t, actorSnow)
+		id, err := b.openChannel(ctx, guildID, panelID, t, co.name)
 		channelID = id
 		return err
 	}))
