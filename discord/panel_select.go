@@ -34,6 +34,9 @@ func (h *PanelSelectHandler) Handle(ctx context.Context, e *events.ComponentInte
 	panelID := sel.Values[0]
 
 	if fn, ok := h.bot.panelModals[panelID]; ok {
+		if msg, refused := h.bot.refuseModal(ctx, e.User().ID.String(), panelID); refused {
+			return e.CreateMessage(MsgEphemeral(msg))
+		}
 		return e.Modal(fn(e.Message.ID))
 	}
 
@@ -77,4 +80,19 @@ func (h *PanelSelectHandler) resetPanelPrompt(ctx context.Context) ([]dgo.Layout
 		ctx, "ticket-creation-prompt", nil, h.bot.svc.AllPanels(),
 	)
 	return components, err
+}
+
+// refuseModal checks, before a panel's modal is shown, that the user may open
+// another ticket there, so nobody fills in a form only to be turned away.
+// When refused, msg is the reply to give. A failed check lets the modal
+// through: opening the ticket checks the limit again.
+func (b *Bot) refuseModal(ctx context.Context, actor, panelID string) (msg string, refused bool) {
+	err := b.svc.CanOpen(ctx, actor, panelID)
+	if errors.Is(err, core.ErrTicketLimitReached) {
+		return b.Msgs().Errors.TicketLimit, true
+	}
+	if err != nil {
+		slog.Warn("panel modal: ticket limit check", "panel", panelID, "user", actor, "err", err)
+	}
+	return "", false
 }

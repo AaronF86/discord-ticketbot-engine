@@ -24,6 +24,12 @@ func (b *Bot) handleOpen(e *events.ApplicationCommandInteractionCreate) {
 	panelID := e.SlashCommandInteractionData().String("panel")
 
 	if fn, ok := b.panelModals[panelID]; ok {
+		ctx, cancel := context.WithTimeout(context.Background(), interactionTimeout)
+		defer cancel()
+		if msg, refused := b.refuseModal(ctx, e.User().ID.String(), panelID); refused {
+			b.replyErr(e, msg)
+			return
+		}
 		_ = e.Modal(fn(0))
 		return
 	}

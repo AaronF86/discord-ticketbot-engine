@@ -153,6 +153,35 @@ func (s *Service) Open(ctx context.Context, actor, panelID string, opts ...OpenO
 	return t, nil
 }
 
+// CanOpen reports whether actor may open another ticket on panelID: it
+// returns ErrTicketLimitReached when they are at the limit. Use it to refuse
+// early, such as before showing a modal; Open still enforces the limit.
+func (s *Service) CanOpen(ctx context.Context, actor, panelID string) error {
+	panel, ok := s.panels.Get(panelID)
+	if !ok {
+		return errors.New("unknown panel")
+	}
+	limit, err := s.ticketLimit(ctx, panel)
+	if err != nil || limit <= 0 {
+		return err
+	}
+	tickets, err := s.store.ListByUser(ctx, actor)
+	if err != nil {
+		return fmt.Errorf("list user tickets: %w", err)
+	}
+	open := 0
+	for _, t := range tickets {
+		// Counted as Store.Create counts them.
+		if t.PanelID == panelID && t.Status == StatusOpen {
+			open++
+		}
+	}
+	if open >= limit {
+		return ErrTicketLimitReached
+	}
+	return nil
+}
+
 func (s *Service) ticketLimit(ctx context.Context, panel *Panel) (int, error) {
 	limit := s.GlobalMaxTickets
 	if panel.MaxTickets > 0 {
