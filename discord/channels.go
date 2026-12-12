@@ -370,8 +370,35 @@ func (b *Bot) removeUserFromChannel(channelID, userID snowflake.ID) error {
 
 func (b *Bot) ticketFromChannel(ctx context.Context, channelID snowflake.ID) (core.TicketID, error) {
 	id, err := b.channelStore.GetTicketByChannel(ctx, channelID.String())
+	if errors.Is(err, core.ErrNotFound) {
+		return 0, ErrNoTicket
+	}
 	if err != nil {
-		return 0, fmt.Errorf("no ticket for this channel")
+		return 0, fmt.Errorf("look up ticket for channel %s: %w", channelID, err)
 	}
 	return core.TicketID(id), nil
+}
+
+// ErrNoTicket means a channel holds no open ticket: it never did, or its
+// ticket was closed.
+var ErrNoTicket = errors.New("no ticket for this channel")
+
+// NoTicketMsg is the reply for a ticket action used in ch, where looking up
+// its ticket failed with err. A closed ticket's kept thread gets
+// TicketClosed, any other channel NotATicket; any other error is logged and
+// gets Internal, as it isn't the user's doing.
+func (b *Bot) NoTicketMsg(ch discord.Channel, err error) string {
+	msgs := b.Msgs()
+	if !errors.Is(err, ErrNoTicket) {
+		var id snowflake.ID
+		if ch != nil {
+			id = ch.ID()
+		}
+		slog.Error("ticket lookup failed", "channel", id, "err", err)
+		return msgs.Errors.Internal
+	}
+	if th, ok := ch.(discord.GuildThread); ok && (th.ThreadMetadata.Archived || th.ThreadMetadata.Locked) {
+		return msgs.Ticket.TicketClosed
+	}
+	return msgs.Ticket.NotATicket
 }

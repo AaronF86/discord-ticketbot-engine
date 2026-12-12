@@ -75,6 +75,7 @@ type TicketMessages struct {
 	UserRemovePermFailed          string `toml:"user_remove_perm_failed"`
 	TranscriptFailed              string `toml:"transcript_failed"`
 	NotATicket                    string `toml:"not_a_ticket"`
+	TicketClosed                  string `toml:"ticket_closed"`
 	OpenSuccess                   string `toml:"open_success"`
 	CloseSuccess                  string `toml:"close_success"`
 	CloseSuccessNoTranscript      string `toml:"close_success_no_transcript"`
@@ -131,7 +132,8 @@ func Default() *Messages {
 			UserAddPermFailed:             "{user} was added to the ticket, but their channel permissions could not be updated.",
 			UserRemovePermFailed:          "{user} was removed from the ticket, but their channel permissions could not be updated.",
 			TranscriptFailed:              "⚠️ This ticket is closed, but its transcript could not be saved, so the channel was kept. Please ask an admin to archive it manually.",
-			NotATicket:                    "This channel is not a ticket.",
+			NotATicket:                    "This only works inside a ticket, and this channel isn't one. Use /open to start a ticket.",
+			TicketClosed:                  "This ticket is closed, so it can't be changed any more. Use /open to start a new one.",
 			OpenSuccess:                   "Ticket created: <#{channel}>",
 			CloseSuccess:                  "Ticket closed.",
 			CloseSuccessNoTranscript:      "Ticket closed.",

@@ -329,12 +329,7 @@ func (b *Bot) resolveTicket(e *events.ApplicationCommandInteractionCreate) (ctx 
 	var err error
 	ticketID, err = b.ticketFromChannel(ctx, e.Channel().ID())
 	if err != nil {
-		msgs := b.Msgs()
-		msg := "This channel is not a ticket."
-		if msgs != nil {
-			msg = msgs.Ticket.NotATicket
-		}
-		b.replyErr(e, msg)
+		b.replyErr(e, b.NoTicketMsg(e.Channel().MessageChannel, err))
 		return
 	}
 	ok = true

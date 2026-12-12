@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"git.aaronf86.tech/aaronf86/ticketbot/core"
 	tb "git.aaronf86.tech/aaronf86/ticketbot/discord"
 )
 
@@ -38,6 +39,9 @@ func (s *DiscordStores) SetChannelTicket(ctx context.Context, channelID string, 
 func (s *DiscordStores) GetTicketByChannel(ctx context.Context, channelID string) (int64, error) {
 	var id int64
 	err := s.pool.QueryRow(ctx, `SELECT ticket_id FROM discord_channels WHERE channel_id = $1`, channelID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, core.ErrNotFound
+	}
 	return id, err
 }
 
