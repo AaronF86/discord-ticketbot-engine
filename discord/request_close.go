@@ -194,6 +194,12 @@ func (h *CloseRequestHandler) requestFailed(ctx context.Context, reqErr error, t
 			})
 			return h.buildMessage(ctx, fresh.CloseRequestedBy, fresh.CreatedBy, ticket.ID, requestorIsOwner, guildID), false, false, nil
 		}
+		// Closed already, but its channel is still here: its teardown was
+		// cut short (the bot stopped part way). Finish it.
+		if fetchErr == nil && fresh.Status == core.StatusClosed {
+			h.bot.finishTeardown(ctx, ticket.ID, channelID)
+			return MsgEphemeral(h.bot.Msgs().Ticket.TicketClosed), false, false, nil
+		}
 	}
 	slog.Error("close request: request close failed", "ticket", ticket.ID, "err", reqErr)
 	return MsgEphemeral(h.internalErr()), false, false, nil

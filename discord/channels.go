@@ -193,9 +193,21 @@ func (b *Bot) keepThread(channelID snowflake.ID) bool {
 }
 
 func (b *Bot) archiveAndClose(channelID snowflake.ID, ticket *core.Ticket, panelName string) {
+	b.teardown(channelID, ticket, panelName, false)
+}
+
+// teardown saves a closed ticket's transcript, DMs it if the panel says so,
+// then removes the channel (or keeps a thread as a record). resumed is a
+// teardown that was interrupted before: a failed transcript isn't announced
+// in the channel again. A ticket already being torn down is left to that.
+func (b *Bot) teardown(channelID snowflake.ID, ticket *core.Ticket, panelName string, resumed bool) {
+	if _, busy := b.tearingDown.LoadOrStore(ticket.ID, struct{}{}); busy {
+		return
+	}
 	b.closing.Add(1)
 	go func() {
 		defer b.closing.Done()
+		defer b.tearingDown.Delete(ticket.ID)
 		ctx := context.Background()
 
 		htmlBytes, err := b.buildTranscriptRetry(ctx, channelID, ticket, panelName)
@@ -204,9 +216,11 @@ func (b *Bot) archiveAndClose(channelID snowflake.ID, ticket *core.Ticket, panel
 		}
 		if err != nil {
 			slog.Error("transcript failed; keeping ticket channel", "ticket", ticket.ID, "channel", channelID, "err", err)
-			_ = b.Post(channelID, &discord.MessageCreate{
-				Content: b.Msgs().Ticket.TranscriptFailed,
-			})
+			if !resumed {
+				_ = b.Post(channelID, &discord.MessageCreate{
+					Content: b.Msgs().Ticket.TranscriptFailed,
+				})
+			}
 			return
 		}
 
@@ -216,6 +230,36 @@ func (b *Bot) archiveAndClose(channelID snowflake.ID, ticket *core.Ticket, panel
 
 		b.removeChannel(ctx, channelID)
 	}()
+}
+
+// resumeTeardowns finishes the teardowns of closed tickets whose channels
+// are still on record, such as those cut short by the bot stopping.
+func (b *Bot) resumeTeardowns(ctx context.Context) {
+	lister, ok := b.channelStore.(ClosedChannelLister)
+	if !ok {
+		return
+	}
+	left, err := lister.ListClosedTicketChannels(ctx)
+	if err != nil {
+		slog.Warn("resume teardowns: list closed tickets", "err", err)
+		return
+	}
+	for _, c := range left {
+		channelID, err := snowflake.Parse(c.ChannelID)
+		if err != nil {
+			continue
+		}
+		ticket, panelName := b.ticketAndPanel(ctx, core.TicketID(c.TicketID))
+		slog.Info("resume teardown", "ticket", c.TicketID, "channel", c.ChannelID)
+		b.teardown(channelID, ticket, panelName, true)
+	}
+}
+
+// finishTeardown carries on the teardown of a ticket found closed in
+// channelID, if it isn't already under way.
+func (b *Bot) finishTeardown(ctx context.Context, ticketID core.TicketID, channelID snowflake.ID) {
+	ticket, panelName := b.ticketAndPanel(ctx, ticketID)
+	b.teardown(channelID, ticket, panelName, true)
 }
 
 func (b *Bot) buildTranscriptRetry(ctx context.Context, channelID snowflake.ID, ticket *core.Ticket, panelName string) ([]byte, error) {

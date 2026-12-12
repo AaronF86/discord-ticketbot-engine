@@ -54,6 +54,7 @@ type Bot struct {
 	guilds        map[snowflake.ID]struct{}
 	started       bool
 	closing       sync.WaitGroup
+	tearingDown   sync.Map // core.TicketID → struct{}: teardowns under way
 	// Ticket channel ID -> whether it's a thread (see IsThread).
 	threads              sync.Map
 	onTicketDiscarded    func(ctx context.Context, ticketID core.TicketID, actorID string)
@@ -396,16 +397,28 @@ func (b *Bot) Start() error {
 	b.commandsMu.Lock()
 	b.started = true
 	b.commandsMu.Unlock()
-	return b.client.OpenGateway(context.Background())
+	if err := b.client.OpenGateway(context.Background()); err != nil {
+		return err
+	}
+	go b.resumeTeardowns(context.Background())
+	return nil
 }
 
+// Stop disconnects from Discord. Teardowns under way get up to the
+// shutdown timeout to finish first, since they need Discord's API; any
+// still unfinished are taken up again by the next Start.
 func (b *Bot) Stop() {
-	b.client.Close(context.Background())
-
 	timeout := b.shutdownTimeout
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	// No new events while teardowns finish.
+	if b.client.HasGateway() {
+		b.client.Gateway.Close(ctx)
+	}
+
 	done := make(chan struct{})
 	go func() { b.closing.Wait(); close(done) }()
 	select {
@@ -413,6 +426,12 @@ func (b *Bot) Stop() {
 	case <-time.After(timeout):
 		slog.Warn("stop: gave up waiting for ticket teardowns", "timeout", timeout)
 	}
+
+	// Bounded: closing the client waits on every request held up by a
+	// rate limit, which can be minutes (thread renames).
+	closeCtx, cancelClose := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelClose()
+	b.client.Close(closeCtx)
 }
 
 func (b *Bot) onComponentInteraction(e *events.ComponentInteractionCreate) {

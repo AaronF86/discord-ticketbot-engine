@@ -21,6 +21,20 @@ type ChannelStore interface {
 	UpsertTranscript(ctx context.Context, ticketID int64, html string) error
 }
 
+// ClosedTicketChannel is a closed ticket whose channel is still on record:
+// its teardown (transcript, then removing the channel) didn't finish, as
+// when the bot stopped part way.
+type ClosedTicketChannel struct {
+	TicketID  int64
+	ChannelID string
+}
+
+// ClosedChannelLister is an optional extra for a ChannelStore: with it, the
+// bot finishes interrupted teardowns when it starts.
+type ClosedChannelLister interface {
+	ListClosedTicketChannels(ctx context.Context) ([]ClosedTicketChannel, error)
+}
+
 type CategorySlot struct {
 	Key        string
 	Slot       int

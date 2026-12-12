@@ -24,6 +24,8 @@ var (
 	_ tb.RoleSyncStore    = (*DiscordStores)(nil)
 	_ tb.SentMessageStore = (*DiscordStores)(nil)
 	_ tb.EmojiStore       = (*DiscordStores)(nil)
+
+	_ tb.ClosedChannelLister = (*DiscordStores)(nil)
 )
 
 func NewDiscordStores(pool *pgxpool.Pool) *DiscordStores { return &DiscordStores{pool: pool} }
@@ -48,6 +50,21 @@ func (s *DiscordStores) GetTicketByChannel(ctx context.Context, channelID string
 func (s *DiscordStores) DeleteChannel(ctx context.Context, channelID string) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM discord_channels WHERE channel_id = $1`, channelID)
 	return err
+}
+
+func (s *DiscordStores) ListClosedTicketChannels(ctx context.Context) ([]tb.ClosedTicketChannel, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT dc.ticket_id, dc.channel_id
+		FROM discord_channels dc
+		JOIN tickets t ON t.id = dc.ticket_id
+		WHERE t.status = 'closed'`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (tb.ClosedTicketChannel, error) {
+		var c tb.ClosedTicketChannel
+		return c, r.Scan(&c.TicketID, &c.ChannelID)
+	})
 }
 
 func (s *DiscordStores) ListActiveChannelIDsForUser(ctx context.Context, userID string) ([]string, error) {
